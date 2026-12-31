@@ -2,6 +2,8 @@ package org.vivek.order.controller;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -41,10 +43,11 @@ class OrderControllerTest {
     @Mock
     private MatchingEngineClient matchingEngineClient;
 
-    @Test
-    void cancelOrderCancelsPendingOrder() {
+    @ParameterizedTest
+    @EnumSource(value = OrderStatus.class, names = {"PENDING", "PARTIALLY_FILLED"})
+    void cancelOrderCancelsOpenOrder(OrderStatus status) {
         OrderController controller = new OrderController(orderService, orderRepository, matchingEngineClient);
-        Order order = order("ORD-1", OrderStatus.PENDING);
+        Order order = order("ORD-1", status);
 
         when(orderRepository.findById("ORD-1")).thenReturn(order);
         when(matchingEngineClient.cancel("ORD-1")).thenReturn(true);
@@ -59,17 +62,19 @@ class OrderControllerTest {
         verify(matchingEngineClient).cancel("ORD-1");
     }
 
-    @Test
-    void cancelOrderRejectsExecutedOrder() {
+    @ParameterizedTest
+    @EnumSource(value = OrderStatus.class, names = {"PENDING", "PARTIALLY_FILLED"}, mode = EnumSource.Mode.EXCLUDE)
+    void cancelOrderRejectsAllOtherStatuses(OrderStatus status) {
         OrderController controller = new OrderController(orderService, orderRepository, matchingEngineClient);
-        Order order = order("ORD-2", OrderStatus.EXECUTED);
+        Order order = order("ORD-2", status);
 
         when(orderRepository.findById("ORD-2")).thenReturn(order);
 
         ResponseEntity<Map<String, Object>> response = controller.cancelOrder("ORD-2");
 
         assertEquals(HttpStatus.CONFLICT, response.getStatusCode());
-        assertEquals("Cannot cancel order in status EXECUTED", response.getBody().get("error"));
+        assertEquals(status, order.getStatus());
+        assertEquals("Cannot cancel order in status " + status, response.getBody().get("error"));
         verify(matchingEngineClient, never()).cancel("ORD-2");
         verify(orderRepository, never()).save(order);
     }
