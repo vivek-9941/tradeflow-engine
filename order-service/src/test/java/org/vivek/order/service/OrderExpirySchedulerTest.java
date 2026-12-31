@@ -2,6 +2,8 @@ package org.vivek.order.service;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.kafka.core.KafkaTemplate;
@@ -24,6 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -63,6 +66,20 @@ class OrderExpirySchedulerTest {
         verify(orderExpiredKafkaTemplate).send(eq(OrderKafkaProducerConfig.TOPIC_ORDER_EXPIRED), eq("ORD-2"), eq(eventFor("ORD-2", "user-1", "AAPL", fixedClock.instant())));
         assertEquals(OrderStatus.EXPIRED, pending.getStatus());
         assertEquals(OrderStatus.EXPIRED, partial.getStatus());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = OrderStatus.class, names = {"PENDING", "PARTIALLY_FILLED"}, mode = EnumSource.Mode.EXCLUDE)
+    void endOfDayExpirySkipsNonOpenOrders(OrderStatus status) {
+        OrderRepository repository = new OrderRepository();
+        Clock clock = Clock.fixed(Instant.parse("2026-04-03T11:30:00Z"), ZoneId.of("Asia/Calcutta"));
+        Order order = order("ORD-1", status, clock.instant(), null);
+        repository.save(order);
+
+        new OrderExpiryScheduler(repository, matchingEngineClient, orderExpiredKafkaTemplate, clock).expireGTDOrders();
+
+        assertEquals(status, repository.findById("ORD-1").getStatus());
+        verifyNoInteractions(matchingEngineClient, orderExpiredKafkaTemplate);
     }
 
     @Test
